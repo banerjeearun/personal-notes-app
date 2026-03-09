@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import React, { useState, useEffect, useRef, useCallback } from "react";
 
 const API_BASE = window.__API_BASE__ || "";
 
@@ -124,6 +124,25 @@ const injectStyles = () => {
 
     .del-icon-btn { transition: all 0.15s ease; }
     .del-icon-btn:hover { background: rgba(244,63,94,0.15) !important; border-color: rgba(244,63,94,0.3) !important; color: #FCA5A5 !important; }
+
+    .fmt-btn { transition: all 0.12s ease; }
+    .fmt-btn:hover { background: rgba(255,255,255,0.1) !important; color: #e4e4e7 !important; border-color: rgba(255,255,255,0.12) !important; }
+    .fmt-btn:active { transform: scale(0.93); }
+
+    .rich-editor:empty::before {
+      content: "Start writing your thoughts...";
+      color: rgba(255,255,255,0.2);
+      pointer-events: none;
+    }
+    .rich-editor h3 { font-family: 'DM Serif Display', serif; font-size: 22px; font-weight: 400; color: #f4f4f5; margin: 8px 0 4px; }
+    .rich-editor blockquote {
+      border-left: 3px solid rgba(99,102,241,0.3); margin: 8px 0; padding: 4px 16px;
+      color: rgba(255,255,255,0.5); font-style: italic;
+    }
+    .rich-editor ul, .rich-editor ol { padding-left: 24px; margin: 4px 0; }
+    .rich-editor li { margin: 2px 0; }
+    .rich-editor b, .rich-editor strong { color: #f4f4f5; font-weight: 600; }
+    .rich-editor a { color: #818CF8; text-decoration: underline; }
   `;
   document.head.appendChild(style);
 };
@@ -150,6 +169,47 @@ function AuroraBackground() {
     </div>
   );
 }
+
+// ─── Rich Editor Component (avoids cursor jump on re-render) ────
+
+const RichEditor = React.forwardRef(({ noteId, initialContent, onChange }, ref) => {
+  const editorRef = useRef(null);
+  const lastNoteId = useRef(null);
+
+  // Only set innerHTML when switching to a different note
+  useEffect(() => {
+    if (editorRef.current && noteId !== lastNoteId.current) {
+      editorRef.current.innerHTML = initialContent || "";
+      lastNoteId.current = noteId;
+    }
+  }, [noteId, initialContent]);
+
+  // Expose focus via ref
+  useEffect(() => {
+    if (ref) {
+      if (typeof ref === "function") ref(editorRef.current);
+      else ref.current = editorRef.current;
+    }
+  });
+
+  return (
+    <div
+      ref={editorRef}
+      contentEditable
+      suppressContentEditableWarning
+      className="rich-editor"
+      onInput={(e) => onChange(e.currentTarget.innerHTML)}
+      style={{
+        flex: 1, position: "relative", zIndex: 1,
+        padding: "24px 44px 40px",
+        outline: "none", overflowY: "auto",
+        fontSize: 16, lineHeight: 1.9, color: "#d4d4d8",
+        fontFamily: "'DM Sans', sans-serif", fontWeight: 300, letterSpacing: "0.1px",
+        minHeight: 200,
+      }}
+    />
+  );
+});
 
 // ─── Main App ───────────────────────────────────────────────────────
 export default function NotesApp() {
@@ -189,9 +249,12 @@ export default function NotesApp() {
 
   const filtered = notes.filter((n) => {
     const q = search.toLowerCase();
+    const tmp = document.createElement("div");
+    tmp.innerHTML = n.content || "";
+    const plain = (tmp.textContent || "").toLowerCase();
     return (
       n.title.toLowerCase().includes(q) ||
-      n.content.toLowerCase().includes(q) ||
+      plain.includes(q) ||
       (n.tags || []).some((t) => t.toLowerCase().includes(q))
     );
   });
@@ -241,8 +304,14 @@ export default function NotesApp() {
     updateNote("tags", (activeNote.tags || []).filter((t) => t !== tag));
   };
 
-  const wordCount = activeNote ? activeNote.content.split(/\s+/).filter(Boolean).length : 0;
-  const charCount = activeNote ? activeNote.content.length : 0;
+  const stripHtml = (html) => {
+    const tmp = document.createElement("div");
+    tmp.innerHTML = html || "";
+    return tmp.textContent || tmp.innerText || "";
+  };
+  const plainText = activeNote ? stripHtml(activeNote.content) : "";
+  const wordCount = plainText ? plainText.split(/\s+/).filter(Boolean).length : 0;
+  const charCount = activeNote ? plainText.length : 0;
 
   return (
     <>
@@ -383,14 +452,19 @@ export default function NotesApp() {
                         {fmt(n.updatedAt)}
                       </span>
                     </div>
-                    {n.content && (
-                      <p style={{
-                        fontSize: 12, color: "rgba(255,255,255,0.2)", marginTop: 5,
-                        overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.4,
-                      }}>
-                        {n.content.slice(0, 90)}
-                      </p>
-                    )}
+                    {n.content && (() => {
+                      const tmp = document.createElement("div");
+                      tmp.innerHTML = n.content;
+                      const preview = tmp.textContent || "";
+                      return preview ? (
+                        <p style={{
+                          fontSize: 12, color: "rgba(255,255,255,0.2)", marginTop: 5,
+                          overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", lineHeight: 1.4,
+                        }}>
+                          {preview.slice(0, 90)}
+                        </p>
+                      ) : null;
+                    })()}
                     {(n.tags || []).length > 0 && (
                       <div style={{ marginTop: 6, display: "flex", gap: 4, flexWrap: "wrap" }}>
                         {n.tags.slice(0, 3).map((t) => (
@@ -546,18 +620,145 @@ export default function NotesApp() {
 
               <div style={{ margin: "0 44px", height: 1, background: "rgba(255,255,255,0.04)" }} />
 
-              <textarea
+              {/* Formatting Toolbar */}
+              <div style={{
+                position: "relative", zIndex: 1,
+                padding: "10px 44px",
+                display: "flex", alignItems: "center", gap: 4,
+                borderBottom: "1px solid rgba(255,255,255,0.03)",
+              }}>
+                {[
+                  { cmd: "bold", icon: "B", style: { fontWeight: 700 }, title: "Bold (Ctrl+B)" },
+                  { cmd: "italic", icon: "I", style: { fontStyle: "italic" }, title: "Italic (Ctrl+I)" },
+                  { cmd: "underline", icon: "U", style: { textDecoration: "underline" }, title: "Underline (Ctrl+U)" },
+                  { cmd: "strikeThrough", icon: "S", style: { textDecoration: "line-through" }, title: "Strikethrough" },
+                ].map((btn) => (
+                  <button
+                    key={btn.cmd}
+                    className="fmt-btn"
+                    title={btn.title}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      document.execCommand(btn.cmd, false, null);
+                    }}
+                    style={{
+                      ...btn.style,
+                      width: 32, height: 32,
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                      background: "rgba(255,255,255,0.04)",
+                      border: "1px solid rgba(255,255,255,0.06)",
+                      borderRadius: 6, cursor: "pointer",
+                      color: "#a1a1aa", fontSize: 13,
+                      fontFamily: "'DM Sans', sans-serif",
+                    }}
+                  >{btn.icon}</button>
+                ))}
+
+                <div style={{ width: 1, height: 20, background: "rgba(255,255,255,0.06)", margin: "0 6px" }} />
+
+                {[
+                  { cmd: "insertUnorderedList", icon: "•—", title: "Bullet list" },
+                  { cmd: "insertOrderedList", icon: "1.", title: "Numbered list" },
+                ].map((btn) => (
+                  <button
+                    key={btn.cmd}
+                    className="fmt-btn"
+                    title={btn.title}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      document.execCommand(btn.cmd, false, null);
+                    }}
+                    style={{
+                      width: 32, height: 32,
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                      background: "rgba(255,255,255,0.04)",
+                      border: "1px solid rgba(255,255,255,0.06)",
+                      borderRadius: 6, cursor: "pointer",
+                      color: "#a1a1aa", fontSize: 11, fontWeight: 600,
+                      fontFamily: "'JetBrains Mono', monospace",
+                    }}
+                  >{btn.icon}</button>
+                ))}
+
+                <div style={{ width: 1, height: 20, background: "rgba(255,255,255,0.06)", margin: "0 6px" }} />
+
+                {/* Heading toggle */}
+                <button
+                  className="fmt-btn"
+                  title="Heading"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    const sel = window.getSelection();
+                    if (sel.rangeCount) {
+                      let node = sel.anchorNode;
+                      let isHeading = false;
+                      while (node && node !== e.currentTarget) {
+                        if (node.nodeType === 1 && node.tagName === "H3") {
+                          isHeading = true;
+                          break;
+                        }
+                        node = node.parentElement;
+                      }
+                      if (isHeading) {
+                        document.execCommand("formatBlock", false, "div");
+                      } else {
+                        document.execCommand("formatBlock", false, "h3");
+                      }
+                    }
+                  }}
+                  style={{
+                    width: 32, height: 32,
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    background: "rgba(255,255,255,0.04)",
+                    border: "1px solid rgba(255,255,255,0.06)",
+                    borderRadius: 6, cursor: "pointer",
+                    color: "#a1a1aa", fontSize: 13, fontWeight: 700,
+                    fontFamily: "'DM Sans', sans-serif",
+                  }}
+                >H</button>
+
+                {/* Quote */}
+                <button
+                  className="fmt-btn"
+                  title="Block quote"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    const sel = window.getSelection();
+                    if (sel.rangeCount) {
+                      let node = sel.anchorNode;
+                      let isQuote = false;
+                      while (node && node !== e.currentTarget) {
+                        if (node.nodeType === 1 && node.tagName === "BLOCKQUOTE") {
+                          isQuote = true;
+                          break;
+                        }
+                        node = node.parentElement;
+                      }
+                      if (isQuote) {
+                        document.execCommand("formatBlock", false, "div");
+                      } else {
+                        document.execCommand("formatBlock", false, "blockquote");
+                      }
+                    }
+                  }}
+                  style={{
+                    width: 32, height: 32,
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    background: "rgba(255,255,255,0.04)",
+                    border: "1px solid rgba(255,255,255,0.06)",
+                    borderRadius: 6, cursor: "pointer",
+                    color: "#a1a1aa", fontSize: 16,
+                    fontFamily: "Georgia, serif",
+                  }}
+                >"</button>
+              </div>
+
+              {/* Rich Text Editor */}
+              <RichEditor
                 ref={textareaRef}
-                value={activeNote.content}
-                onChange={(e) => updateNote("content", e.target.value)}
-                placeholder="Start writing your thoughts..."
-                style={{
-                  flex: 1, position: "relative", zIndex: 1,
-                  padding: "24px 44px 40px",
-                  background: "none", border: "none", outline: "none", resize: "none",
-                  fontSize: 16, lineHeight: 1.9, color: "#d4d4d8",
-                  fontFamily: "'DM Sans', sans-serif", fontWeight: 300, letterSpacing: "0.1px",
-                }}
+                noteId={activeNote.id}
+                initialContent={activeNote.content}
+                onChange={(html) => updateNote("content", html)}
               />
             </>
           ) : (
